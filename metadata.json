@@ -1,0 +1,6 @@
+{
+  "name": "Al Falah Property Management System",
+  "description": "Production-grade property management platform for managing properties, owners, tenants, rental agreements, rent payments, and maintenance requests.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

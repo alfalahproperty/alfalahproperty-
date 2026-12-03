@@ -1,0 +1,880 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives & Role / Delegated Permission Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isPrimaryAdmin() {
+      return isVerified() && request.auth.token.email == 'ahamvhaag@gmail.com';
+    }
+
+    function isActiveAdmin() {
+      return isPrimaryAdmin();
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasUserDoc() {
+      return exists(userDocPath());
+    }
+
+    function currentUserData() {
+      return get(userDocPath()).data;
+    }
+
+    function isActiveManager() {
+      return isVerified() &&
+        hasUserDoc() &&
+        currentUserData().role == 'manager' &&
+        currentUserData().status == 'active';
+    }
+
+    function isActiveStaff() {
+      return isActiveAdmin() || isActiveManager();
+    }
+
+    function hasManagerPermission(perm) {
+      return isActiveManager() &&
+        ('permissions' in currentUserData()) &&
+        currentUserData().permissions is map &&
+        (perm in currentUserData().permissions) &&
+        currentUserData().permissions[perm] == true;
+    }
+
+    function isActiveOwner() {
+      return isSignedIn() &&
+        hasUserDoc() &&
+        currentUserData().role == 'owner' &&
+        currentUserData().status == 'active';
+    }
+
+    function isActiveTenant() {
+      return isSignedIn() &&
+        hasUserDoc() &&
+        currentUserData().role == 'tenant' &&
+        currentUserData().status == 'active';
+    }
+
+    function isActivePortalUser() {
+      return isActiveStaff() || isActiveOwner() || isActiveTenant();
+    }
+
+    function isReqStr(data, field, minLen, maxLen) {
+      return (field in data) && data[field] is string && data[field].size() >= minLen && data[field].size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptTimestamp(data, field) {
+      return !(field in data) || data[field] == null || data[field] is timestamp;
+    }
+
+    function isStringListBounded(listVal, maxItems, maxItemLen) {
+      return listVal is list &&
+        listVal.size() <= maxItems &&
+        (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() <= maxItemLen));
+    }
+
+    function isValidPermissionsMap(perms) {
+      return perms is map &&
+        perms.keys().hasOnly([
+          'viewDashboard',
+          'manageProperties',
+          'manageOwners',
+          'manageTenants',
+          'manageUnits',
+          'manageAgreements',
+          'manageRent',
+          'managePayments',
+          'manageMaintenance',
+          'viewReports',
+          'approveOwnerRegistrations',
+          'approveTenantRegistrations'
+        ]);
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'status', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'fullName', 'email', 'phone', 'role', 'requestedRole', 'status', 'permissions', 'avatarUrl', 'linkedRecordId', 'invitationCode', 'approvedBy', 'approvedAt', 'rejectedBy', 'rejectedAt', 'rejectionReason', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isReqStr(data, 'fullName', 1, 120) &&
+        isReqStr(data, 'email', 3, 160) &&
+        isOptStr(data, 'phone', 30) &&
+        data.role in ['admin', 'manager', 'owner', 'tenant'] &&
+        (!('requestedRole' in data) || data.requestedRole in ['owner', 'tenant']) &&
+        data.status in ['active', 'pending', 'inactive', 'rejected'] &&
+        (!('permissions' in data) || isValidPermissionsMap(data.permissions)) &&
+        isOptStr(data, 'avatarUrl', 500) &&
+        isOptStr(data, 'linkedRecordId', 128) &&
+        isOptStr(data, 'invitationCode', 64) &&
+        isOptStr(data, 'approvedBy', 128) &&
+        isOptTimestamp(data, 'approvedAt') &&
+        isOptStr(data, 'rejectedBy', 128) &&
+        isOptTimestamp(data, 'rejectedAt') &&
+        isOptStr(data, 'rejectionReason', 500) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPendingRegistration(data) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'phone', 'requestedRole', 'emailVerified', 'approvalStatus', 'accountStatus', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'fullName', 'email', 'phone', 'requestedRole', 'invitationCode', 'emailVerified', 'approvalStatus', 'accountStatus', 'approvedBy', 'approvedAt', 'rejectedBy', 'rejectedAt', 'rejectionReason', 'linkedRecordId', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isReqStr(data, 'fullName', 1, 120) &&
+        isReqStr(data, 'email', 3, 160) &&
+        isReqStr(data, 'phone', 5, 30) &&
+        data.requestedRole in ['owner', 'tenant'] &&
+        isOptStr(data, 'invitationCode', 64) &&
+        data.emailVerified is bool &&
+        data.approvalStatus in ['pending_admin', 'approved', 'rejected'] &&
+        data.accountStatus in ['awaiting_email_verification', 'pending_admin_approval', 'active', 'inactive', 'rejected'] &&
+        isOptStr(data, 'approvedBy', 128) &&
+        isOptTimestamp(data, 'approvedAt') &&
+        isOptStr(data, 'rejectedBy', 128) &&
+        isOptTimestamp(data, 'rejectedAt') &&
+        isOptStr(data, 'rejectionReason', 500) &&
+        isOptStr(data, 'linkedRecordId', 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOwner(data) {
+      return data.keys().hasAll(['ownerCode', 'fullName', 'email', 'phone', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerCode', 'userId', 'fullName', 'email', 'phone', 'cnic', 'address', 'profileImage', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'ownerCode', 1, 64) &&
+        isOptStr(data, 'userId', 128) &&
+        isReqStr(data, 'fullName', 1, 120) &&
+        isReqStr(data, 'email', 3, 160) &&
+        isReqStr(data, 'phone', 5, 30) &&
+        isOptStr(data, 'cnic', 30) &&
+        isOptStr(data, 'address', 300) &&
+        isOptStr(data, 'profileImage', 500) &&
+        data.status in ['active', 'inactive'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTenant(data) {
+      return data.keys().hasAll(['tenantCode', 'fullName', 'email', 'phone', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['tenantCode', 'userId', 'fullName', 'email', 'phone', 'cnic', 'address', 'assignedPropertyId', 'assignedPropertyTitle', 'ownerUid', 'managerUid', 'rentalStartDate', 'rentalEndDate', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'tenantCode', 1, 64) &&
+        isOptStr(data, 'userId', 128) &&
+        isReqStr(data, 'fullName', 1, 120) &&
+        isReqStr(data, 'email', 3, 160) &&
+        isReqStr(data, 'phone', 5, 30) &&
+        isOptStr(data, 'cnic', 30) &&
+        isOptStr(data, 'address', 300) &&
+        isOptStr(data, 'assignedPropertyId', 128) &&
+        isOptStr(data, 'assignedPropertyTitle', 160) &&
+        isOptStr(data, 'ownerUid', 128) &&
+        isOptStr(data, 'managerUid', 128) &&
+        isOptStr(data, 'rentalStartDate', 20) &&
+        isOptStr(data, 'rentalEndDate', 20) &&
+        data.status in ['active', 'inactive'] &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidProperty(data) {
+      return data.keys().hasAll(['propertyCode', 'title', 'propertyType', 'address', 'city', 'area', 'bedrooms', 'bathrooms', 'size', 'monthlyRent', 'securityDeposit', 'ownerId', 'ownerName', 'status', 'images', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['propertyCode', 'title', 'propertyType', 'address', 'city', 'area', 'bedrooms', 'bathrooms', 'size', 'description', 'monthlyRent', 'securityDeposit', 'ownerId', 'ownerName', 'ownerUid', 'managerId', 'managerName', 'currentTenantId', 'currentTenantUid', 'currentTenantName', 'status', 'images', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'propertyCode', 1, 64) &&
+        isReqStr(data, 'title', 1, 160) &&
+        data.propertyType in ['House', 'Apartment', 'Flat', 'Commercial Property', 'Shop', 'Office', 'Other'] &&
+        isReqStr(data, 'address', 1, 300) &&
+        isReqStr(data, 'city', 1, 80) &&
+        isReqStr(data, 'area', 1, 120) &&
+        data.bedrooms is number && data.bedrooms >= 0 && data.bedrooms <= 100 &&
+        data.bathrooms is number && data.bathrooms >= 0 && data.bathrooms <= 100 &&
+        isReqStr(data, 'size', 1, 60) &&
+        isOptStr(data, 'description', 2000) &&
+        data.monthlyRent is number && data.monthlyRent >= 0 && data.monthlyRent <= 100000000 &&
+        data.securityDeposit is number && data.securityDeposit >= 0 && data.securityDeposit <= 500000000 &&
+        isValidId(data.ownerId) &&
+        isReqStr(data, 'ownerName', 1, 120) &&
+        isOptStr(data, 'ownerUid', 128) &&
+        isOptStr(data, 'managerId', 128) &&
+        isOptStr(data, 'managerName', 120) &&
+        isOptStr(data, 'currentTenantId', 128) &&
+        isOptStr(data, 'currentTenantUid', 128) &&
+        isOptStr(data, 'currentTenantName', 120) &&
+        data.status in ['Available', 'Occupied', 'Under Maintenance', 'Inactive'] &&
+        isStringListBounded(data.images, 8, 600) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRentalAgreement(data) {
+      return data.keys().hasAll(['agreementCode', 'propertyId', 'propertyTitle', 'ownerId', 'ownerName', 'tenantId', 'tenantName', 'monthlyRent', 'securityDeposit', 'startDate', 'endDate', 'paymentDueDay', 'status', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['agreementCode', 'propertyId', 'propertyTitle', 'ownerId', 'ownerName', 'ownerUid', 'tenantId', 'tenantName', 'tenantUid', 'managerId', 'monthlyRent', 'securityDeposit', 'startDate', 'endDate', 'paymentDueDay', 'paymentTerms', 'status', 'documentUrl', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'agreementCode', 1, 64) &&
+        isValidId(data.propertyId) &&
+        isReqStr(data, 'propertyTitle', 1, 160) &&
+        isValidId(data.ownerId) &&
+        isReqStr(data, 'ownerName', 1, 120) &&
+        isOptStr(data, 'ownerUid', 128) &&
+        isValidId(data.tenantId) &&
+        isReqStr(data, 'tenantName', 1, 120) &&
+        isOptStr(data, 'tenantUid', 128) &&
+        isOptStr(data, 'managerId', 128) &&
+        data.monthlyRent is number && data.monthlyRent > 0 && data.monthlyRent <= 100000000 &&
+        data.securityDeposit is number && data.securityDeposit >= 0 && data.securityDeposit <= 500000000 &&
+        isReqStr(data, 'startDate', 10, 20) &&
+        isReqStr(data, 'endDate', 10, 20) &&
+        data.endDate > data.startDate &&
+        data.paymentDueDay is number && data.paymentDueDay >= 1 && data.paymentDueDay <= 28 &&
+        isOptStr(data, 'paymentTerms', 1000) &&
+        data.status in ['Active', 'Expired', 'Terminated', 'Renewed'] &&
+        isOptStr(data, 'documentUrl', 500) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRentPayment(data) {
+      return data.keys().hasAll(['paymentCode', 'agreementId', 'propertyId', 'propertyTitle', 'ownerId', 'tenantId', 'tenantName', 'rentMonth', 'dueDate', 'rentAmount', 'amountPaid', 'remainingBalance', 'paymentMethod', 'status', 'auditHistory', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['paymentCode', 'agreementId', 'propertyId', 'propertyTitle', 'ownerId', 'ownerUid', 'tenantId', 'tenantName', 'tenantUid', 'managerId', 'rentMonth', 'dueDate', 'rentAmount', 'amountPaid', 'remainingBalance', 'paymentDate', 'paymentMethod', 'transactionRef', 'status', 'notes', 'auditHistory', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'paymentCode', 1, 64) &&
+        isValidId(data.agreementId) &&
+        isValidId(data.propertyId) &&
+        isReqStr(data, 'propertyTitle', 1, 160) &&
+        isValidId(data.ownerId) &&
+        isOptStr(data, 'ownerUid', 128) &&
+        isValidId(data.tenantId) &&
+        isReqStr(data, 'tenantName', 1, 120) &&
+        isOptStr(data, 'tenantUid', 128) &&
+        isOptStr(data, 'managerId', 128) &&
+        isReqStr(data, 'rentMonth', 7, 10) &&
+        data.rentMonth.matches('^[0-9]{4}-[0-9]{2}$') &&
+        isReqStr(data, 'dueDate', 10, 20) &&
+        data.rentAmount is number && data.rentAmount > 0 && data.rentAmount <= 100000000 &&
+        data.amountPaid is number && data.amountPaid >= 0 && data.amountPaid <= data.rentAmount &&
+        data.remainingBalance is number && data.remainingBalance >= 0 &&
+        data.remainingBalance == (data.rentAmount - data.amountPaid) &&
+        isOptStr(data, 'paymentDate', 20) &&
+        data.paymentMethod in ['Cash', 'Bank Transfer', 'Online Payment', 'Other'] &&
+        isOptStr(data, 'transactionRef', 120) &&
+        data.status in ['Paid', 'Partially Paid', 'Pending', 'Overdue'] &&
+        (!(data.status == 'Paid') || data.remainingBalance == 0) &&
+        (!(data.status == 'Partially Paid') || (data.amountPaid > 0 && data.remainingBalance > 0)) &&
+        isOptStr(data, 'notes', 1000) &&
+        isStringListBounded(data.auditHistory, 30, 400) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMaintenanceRequest(data) {
+      return data.keys().hasAll(['requestCode', 'tenantId', 'tenantName', 'propertyId', 'propertyTitle', 'ownerId', 'title', 'description', 'category', 'priority', 'requestDate', 'images', 'status', 'history', 'createdBy', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['requestCode', 'tenantId', 'tenantName', 'tenantUid', 'propertyId', 'propertyTitle', 'ownerId', 'ownerUid', 'managerId', 'title', 'description', 'category', 'priority', 'requestDate', 'images', 'status', 'resolutionNotes', 'history', 'createdBy', 'createdAt', 'updatedAt']) &&
+        isReqStr(data, 'requestCode', 1, 64) &&
+        isValidId(data.tenantId) &&
+        isReqStr(data, 'tenantName', 1, 120) &&
+        isOptStr(data, 'tenantUid', 128) &&
+        isValidId(data.propertyId) &&
+        isReqStr(data, 'propertyTitle', 1, 160) &&
+        isValidId(data.ownerId) &&
+        isOptStr(data, 'ownerUid', 128) &&
+        isOptStr(data, 'managerId', 128) &&
+        isReqStr(data, 'title', 1, 160) &&
+        isReqStr(data, 'description', 1, 2000) &&
+        data.category in ['Plumbing', 'Electrical', 'Structural', 'Cleaning', 'General Repair', 'Other'] &&
+        data.priority in ['Low', 'Medium', 'High', 'Urgent'] &&
+        isReqStr(data, 'requestDate', 10, 20) &&
+        isStringListBounded(data.images, 5, 600) &&
+        data.status in ['Submitted', 'Under Review', 'In Progress', 'Completed', 'Rejected'] &&
+        isOptStr(data, 'resolutionNotes', 1500) &&
+        isStringListBounded(data.history, 30, 400) &&
+        isValidId(data.createdBy) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['recipientUid', 'title', 'message', 'type', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly(['recipientUid', 'title', 'message', 'type', 'relatedPath', 'isRead', 'createdAt']) &&
+        isValidId(data.recipientUid) &&
+        isReqStr(data, 'title', 1, 160) &&
+        isReqStr(data, 'message', 1, 600) &&
+        data.type in ['maintenance', 'payment', 'agreement', 'approval', 'system'] &&
+        isOptStr(data, 'relatedPath', 200) &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll(['actorUid', 'actorName', 'actorRole', 'action', 'module', 'createdAt']) &&
+        data.keys().hasOnly(['actorUid', 'actorName', 'actorRole', 'action', 'module', 'targetId', 'details', 'createdAt']) &&
+        isValidId(data.actorUid) &&
+        isReqStr(data, 'actorName', 1, 120) &&
+        data.actorRole in ['admin', 'manager', 'owner', 'tenant'] &&
+        isReqStr(data, 'action', 1, 120) &&
+        isReqStr(data, 'module', 1, 60) &&
+        isOptStr(data, 'targetId', 128) &&
+        isOptStr(data, 'details', 500) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSettings(data) {
+      return data.keys().hasAll(['organizationName', 'defaultDueDay', 'gracePeriodDays', 'allowPublicRegistration', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['organizationName', 'defaultDueDay', 'gracePeriodDays', 'allowPublicRegistration', 'updatedBy', 'updatedAt']) &&
+        isReqStr(data, 'organizationName', 1, 160) &&
+        data.defaultDueDay is number && data.defaultDueDay >= 1 && data.defaultDueDay <= 28 &&
+        data.gracePeriodDays is number && data.gracePeriodDays >= 0 && data.gracePeriodDays <= 30 &&
+        data.allowPublicRegistration is bool &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function canApproveRole(roleName) {
+      return isPrimaryAdmin() ||
+        (roleName == 'owner' && hasManagerPermission('approveOwnerRegistrations')) ||
+        (roleName == 'tenant' && hasManagerPermission('approveTenantRegistrations'));
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isSignedIn() && (
+        request.auth.uid == userId ||
+        isPrimaryAdmin() ||
+        (isActiveManager() && (
+          existing().role == 'manager' ||
+          (existing().role == 'owner' && (hasManagerPermission('manageOwners') || hasManagerPermission('approveOwnerRegistrations'))) ||
+          (existing().role == 'tenant' && (hasManagerPermission('manageTenants') || hasManagerPermission('approveTenantRegistrations')))
+        ))
+      );
+      allow list: if isSignedIn() && (
+        existing().uid == request.auth.uid ||
+        isPrimaryAdmin() ||
+        (isActiveManager() && (
+          existing().role == 'manager' ||
+          (existing().role == 'owner' && (hasManagerPermission('manageOwners') || hasManagerPermission('approveOwnerRegistrations'))) ||
+          (existing().role == 'tenant' && (hasManagerPermission('manageTenants') || hasManagerPermission('approveTenantRegistrations')))
+        ))
+      );
+
+      allow create: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          // Primary Administrator bootstrap ONLY (email_verified enforced by isPrimaryAdmin())
+          (isPrimaryAdmin() && userId == request.auth.uid && incoming().role == 'admin' && incoming().status == 'active') ||
+          // Primary Administrator creating non-admin staff/owner/tenant account
+          (isPrimaryAdmin() && incoming().role in ['manager', 'owner', 'tenant']) ||
+          // Self-registered owner/tenant pending approval (cannot assign permissions/admin or self-activate)
+          (userId == request.auth.uid && incoming().role in ['owner', 'tenant'] && incoming().status == 'pending' && !('permissions' in incoming())) ||
+          // Delegated manager activating an owner/tenant registration (manager email_verified enforced by canApproveRole())
+          (
+            canApproveRole(incoming().role) &&
+            incoming().role in ['owner', 'tenant'] &&
+            incoming().status == 'active' &&
+            incoming().approvedBy == request.auth.uid &&
+            incoming().approvedAt == request.time &&
+            !('permissions' in incoming())
+          )
+        );
+
+      allow update: if isValidId(userId) &&
+        isSignedIn() &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Primary Administrator managing non-primary users (never promoting anyone else to admin)
+          (
+            isPrimaryAdmin() &&
+            (
+              (userId == request.auth.uid && incoming().role == 'admin' && incoming().status == 'active') ||
+              (existing().email != 'ahamvhaag@gmail.com' && incoming().role in ['manager', 'owner', 'tenant'])
+            )
+          ) ||
+          // Delegated Manager approving or rejecting a pending owner/tenant registration
+          (
+            existing().email != 'ahamvhaag@gmail.com' &&
+            existing().role in ['owner', 'tenant'] &&
+            existing().status == 'pending' &&
+            incoming().role == existing().role &&
+            canApproveRole(existing().role) &&
+            incoming().status in ['active', 'rejected'] &&
+            (
+              (incoming().status == 'active' &&
+                incoming().approvedBy == request.auth.uid &&
+                incoming().approvedAt == request.time) ||
+              (incoming().status == 'rejected' &&
+                incoming().rejectedBy == request.auth.uid &&
+                incoming().rejectedAt == request.time)
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'linkedRecordId', 'approvedBy', 'approvedAt', 'rejectedBy', 'rejectedAt', 'rejectionReason', 'updatedAt'])
+          ) ||
+          // Self profile update for active portal users (name, phone, avatar only — role/status/permissions immutable)
+          (
+            request.auth.uid == userId &&
+            isActivePortalUser() &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phone', 'avatarUrl', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(userId) &&
+        isPrimaryAdmin() &&
+        userId != request.auth.uid &&
+        existing().email != 'ahamvhaag@gmail.com';
+    }
+
+    match /pendingRegistrations/{regId} {
+      allow get: if isValidId(regId) && isSignedIn() && (
+        regId == request.auth.uid ||
+        isPrimaryAdmin() ||
+        (existing().requestedRole == 'owner' && hasManagerPermission('approveOwnerRegistrations')) ||
+        (existing().requestedRole == 'tenant' && hasManagerPermission('approveTenantRegistrations'))
+      );
+
+      allow list: if isSignedIn() && (
+        existing().uid == request.auth.uid ||
+        isPrimaryAdmin() ||
+        (existing().requestedRole == 'owner' && hasManagerPermission('approveOwnerRegistrations')) ||
+        (existing().requestedRole == 'tenant' && hasManagerPermission('approveTenantRegistrations'))
+      );
+
+      // Registering user creates ONLY their own registration record; status/verification is cryptographically bound to auth token
+      allow create: if isValidId(regId) &&
+        isSignedIn() &&
+        isValidPendingRegistration(incoming()) &&
+        regId == request.auth.uid &&
+        incoming().uid == request.auth.uid &&
+        incoming().emailVerified == (request.auth.token.email_verified == true) &&
+        incoming().approvalStatus == 'pending_admin' &&
+        incoming().accountStatus == (request.auth.token.email_verified == true ? 'pending_admin_approval' : 'awaiting_email_verification') &&
+        (!('approvedBy' in incoming()) || incoming().approvedBy == '') &&
+        (!('rejectedBy' in incoming()) || incoming().rejectedBy == '') &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(regId) &&
+        isSignedIn() &&
+        isValidPendingRegistration(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().requestedRole == existing().requestedRole &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Stage A: user syncs genuine Firebase Auth email verification status (requires JWT email_verified == true)
+          (
+            request.auth.uid == regId &&
+            request.auth.token.email_verified == true &&
+            existing().emailVerified == false &&
+            incoming().emailVerified == true &&
+            (
+              (
+                existing().approvalStatus == 'pending_admin' &&
+                incoming().approvalStatus == 'pending_admin' &&
+                incoming().accountStatus == 'pending_admin_approval'
+              ) ||
+              (
+                existing().approvalStatus == 'approved' &&
+                incoming().approvalStatus == 'approved' &&
+                incoming().accountStatus == existing().accountStatus
+              )
+            ) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['emailVerified', 'accountStatus', 'updatedAt'])
+          ) ||
+          // Stage B approval: Primary Admin or delegated Manager approves pending/rejected registration without spoofing emailVerified
+          (
+            canApproveRole(existing().requestedRole) &&
+            incoming().emailVerified == existing().emailVerified &&
+            incoming().approvalStatus == 'approved' &&
+            incoming().accountStatus == 'active' &&
+            incoming().approvedBy == request.auth.uid &&
+            incoming().approvedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'accountStatus', 'approvedBy', 'approvedAt', 'linkedRecordId', 'updatedAt'])
+          ) ||
+          // Stage B rejection: Primary Admin or delegated Manager rejects registration without altering emailVerified
+          (
+            canApproveRole(existing().requestedRole) &&
+            incoming().emailVerified == existing().emailVerified &&
+            incoming().approvalStatus == 'rejected' &&
+            incoming().accountStatus == 'rejected' &&
+            incoming().rejectedBy == request.auth.uid &&
+            incoming().rejectedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'accountStatus', 'rejectedBy', 'rejectedAt', 'rejectionReason', 'updatedAt'])
+          ) ||
+          // Account activation / deactivation toggle by Primary Administrator
+          (
+            isPrimaryAdmin() &&
+            existing().approvalStatus == 'approved' &&
+            incoming().approvalStatus == 'approved' &&
+            incoming().emailVerified == existing().emailVerified &&
+            incoming().accountStatus in ['active', 'inactive'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(regId) && isPrimaryAdmin();
+    }
+
+    match /owners/{ownerId} {
+      allow get: if isValidId(ownerId) && isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageOwners') ||
+        hasManagerPermission('manageProperties') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('approveOwnerRegistrations') ||
+        (isActiveOwner() && existing().userId == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageOwners') ||
+        hasManagerPermission('manageProperties') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('approveOwnerRegistrations') ||
+        (isActiveOwner() && existing().userId == request.auth.uid)
+      );
+
+      allow create: if isValidId(ownerId) &&
+        (isPrimaryAdmin() || hasManagerPermission('manageOwners') || hasManagerPermission('approveOwnerRegistrations')) &&
+        isValidOwner(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(ownerId) &&
+        isSignedIn() &&
+        isValidOwner(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isPrimaryAdmin() ||
+          ((hasManagerPermission('manageOwners') || hasManagerPermission('approveOwnerRegistrations')) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'phone', 'cnic', 'address', 'profileImage', 'userId', 'status', 'updatedAt'])) ||
+          (isActiveOwner() && existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'address', 'profileImage', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(ownerId) && isPrimaryAdmin();
+    }
+
+    match /tenants/{tenantId} {
+      allow get: if isValidId(tenantId) && isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageTenants') ||
+        hasManagerPermission('manageAgreements') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('approveTenantRegistrations') ||
+        (isActiveTenant() && existing().userId == request.auth.uid) ||
+        (isActiveOwner() && existing().ownerUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageTenants') ||
+        hasManagerPermission('manageAgreements') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('approveTenantRegistrations') ||
+        (isActiveTenant() && existing().userId == request.auth.uid) ||
+        (isActiveOwner() && existing().ownerUid == request.auth.uid)
+      );
+
+      allow create: if isValidId(tenantId) &&
+        (isPrimaryAdmin() || hasManagerPermission('manageTenants') || hasManagerPermission('approveTenantRegistrations')) &&
+        isValidTenant(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isValidId(tenantId) &&
+        isSignedIn() &&
+        isValidTenant(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isPrimaryAdmin() ||
+          ((hasManagerPermission('manageTenants') || hasManagerPermission('manageAgreements') || hasManagerPermission('approveTenantRegistrations')) && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'email', 'phone', 'cnic', 'address', 'userId', 'assignedPropertyId', 'assignedPropertyTitle', 'ownerUid', 'managerUid', 'rentalStartDate', 'rentalEndDate', 'status', 'updatedAt'])) ||
+          (isActiveTenant() && existing().userId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['phone', 'address', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(tenantId) && isPrimaryAdmin();
+    }
+
+    match /properties/{propertyId} {
+      allow get: if isValidId(propertyId) && isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageProperties') ||
+        hasManagerPermission('manageUnits') ||
+        hasManagerPermission('manageAgreements') ||
+        hasManagerPermission('manageMaintenance') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('viewDashboard') ||
+        (isActiveOwner() && existing().ownerUid == request.auth.uid) ||
+        (isActiveTenant() && existing().currentTenantUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageProperties') ||
+        hasManagerPermission('manageUnits') ||
+        hasManagerPermission('manageAgreements') ||
+        hasManagerPermission('manageMaintenance') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('viewDashboard') ||
+        (isActiveOwner() && existing().ownerUid == request.auth.uid) ||
+        (isActiveTenant() && existing().currentTenantUid == request.auth.uid)
+      );
+
+      allow create: if isValidId(propertyId) &&
+        (isPrimaryAdmin() || hasManagerPermission('manageProperties') || hasManagerPermission('manageUnits')) &&
+        isValidProperty(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/owners/$(incoming().ownerId));
+
+      allow update: if isValidId(propertyId) &&
+        isSignedIn() &&
+        isValidProperty(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/owners/$(incoming().ownerId)) && (
+          isPrimaryAdmin() ||
+          ((hasManagerPermission('manageProperties') || hasManagerPermission('manageUnits') || hasManagerPermission('manageAgreements')) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'propertyType', 'address', 'city', 'area', 'bedrooms', 'bathrooms', 'size', 'description', 'monthlyRent', 'securityDeposit', 'ownerId', 'ownerName', 'ownerUid', 'managerId', 'managerName', 'currentTenantId', 'currentTenantUid', 'currentTenantName', 'status', 'images', 'updatedAt']))
+        );
+
+      allow delete: if isValidId(propertyId) && isPrimaryAdmin();
+    }
+
+    match /rentalAgreements/{agreementId} {
+      allow get: if isValidId(agreementId) && isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageAgreements') ||
+        hasManagerPermission('manageRent') ||
+        hasManagerPermission('managePayments') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('viewDashboard') ||
+        (isActiveOwner() && existing().ownerUid == request.auth.uid) ||
+        (isActiveTenant() && existing().tenantUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageAgreements') ||
+        hasManagerPermission('manageRent') ||
+        hasManagerPermission('managePayments') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('viewDashboard') ||
+        (isActiveOwner() && existing().ownerUid == request.auth.uid) ||
+        (isActiveTenant() && existing().tenantUid == request.auth.uid)
+      );
+
+      allow create: if isValidId(agreementId) &&
+        (isPrimaryAdmin() || hasManagerPermission('manageAgreements')) &&
+        isValidRentalAgreement(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/properties/$(incoming().propertyId)) &&
+        exists(/databases/$(database)/documents/owners/$(incoming().ownerId)) &&
+        exists(/databases/$(database)/documents/tenants/$(incoming().tenantId));
+
+      allow update: if isValidId(agreementId) &&
+        isSignedIn() &&
+        isValidRentalAgreement(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().propertyId == existing().propertyId &&
+        incoming().updatedAt == request.time && (
+          isPrimaryAdmin() ||
+          (
+            hasManagerPermission('manageAgreements') &&
+            existing().status in ['Active', 'Renewed'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['monthlyRent', 'securityDeposit', 'startDate', 'endDate', 'paymentDueDay', 'paymentTerms', 'status', 'documentUrl', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(agreementId) && isPrimaryAdmin();
+    }
+
+    match /rentPayments/{paymentId} {
+      allow get: if isValidId(paymentId) && isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageRent') ||
+        hasManagerPermission('managePayments') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('viewDashboard') ||
+        (isActiveOwner() && existing().ownerUid == request.auth.uid) ||
+        (isActiveTenant() && existing().tenantUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageRent') ||
+        hasManagerPermission('managePayments') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('viewDashboard') ||
+        (isActiveOwner() && existing().ownerUid == request.auth.uid) ||
+        (isActiveTenant() && existing().tenantUid == request.auth.uid)
+      );
+
+      allow create: if isValidId(paymentId) &&
+        (isPrimaryAdmin() || hasManagerPermission('manageRent') || hasManagerPermission('managePayments')) &&
+        isValidRentPayment(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/rentalAgreements/$(incoming().agreementId));
+
+      allow update: if isValidId(paymentId) &&
+        isSignedIn() &&
+        isValidRentPayment(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().agreementId == existing().agreementId &&
+        incoming().propertyId == existing().propertyId &&
+        incoming().rentMonth == existing().rentMonth &&
+        incoming().updatedAt == request.time && (
+          isPrimaryAdmin() ||
+          (
+            (hasManagerPermission('manageRent') || hasManagerPermission('managePayments')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['amountPaid', 'remainingBalance', 'paymentDate', 'paymentMethod', 'transactionRef', 'status', 'notes', 'auditHistory', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(paymentId) && isPrimaryAdmin();
+    }
+
+    match /maintenanceRequests/{requestId} {
+      allow get: if isValidId(requestId) && isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageMaintenance') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('viewDashboard') ||
+        (isActiveOwner() && existing().ownerUid == request.auth.uid) ||
+        (isActiveTenant() && existing().tenantUid == request.auth.uid)
+      );
+      allow list: if isSignedIn() && (
+        isPrimaryAdmin() ||
+        hasManagerPermission('manageMaintenance') ||
+        hasManagerPermission('viewReports') ||
+        hasManagerPermission('viewDashboard') ||
+        (isActiveOwner() && existing().ownerUid == request.auth.uid) ||
+        (isActiveTenant() && existing().tenantUid == request.auth.uid)
+      );
+
+      allow create: if isValidId(requestId) &&
+        isSignedIn() &&
+        isValidMaintenanceRequest(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        incoming().status == 'Submitted' &&
+        exists(/databases/$(database)/documents/properties/$(incoming().propertyId)) && (
+          isPrimaryAdmin() ||
+          hasManagerPermission('manageMaintenance') ||
+          (isActiveTenant() && incoming().tenantUid == request.auth.uid && get(/databases/$(database)/documents/properties/$(incoming().propertyId)).data.currentTenantUid == request.auth.uid)
+        );
+
+      allow update: if isValidId(requestId) &&
+        isSignedIn() &&
+        isValidMaintenanceRequest(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().propertyId == existing().propertyId &&
+        incoming().tenantId == existing().tenantId &&
+        incoming().updatedAt == request.time && (
+          isPrimaryAdmin() ||
+          (
+            hasManagerPermission('manageMaintenance') &&
+            !(existing().status in ['Completed', 'Rejected']) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'managerId', 'resolutionNotes', 'history', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isValidId(requestId) && isPrimaryAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId) && isActivePortalUser() && (
+        existing().recipientUid == request.auth.uid || isPrimaryAdmin()
+      );
+      allow list: if isActivePortalUser() && (
+        existing().recipientUid == request.auth.uid || isPrimaryAdmin()
+      );
+
+      allow create: if isValidId(notificationId) &&
+        isActivePortalUser() &&
+        isValidNotification(incoming()) &&
+        incoming().isRead == false &&
+        incoming().createdAt == request.time;
+
+      allow update: if isValidId(notificationId) &&
+        isActivePortalUser() &&
+        isValidNotification(incoming()) &&
+        incoming().recipientUid == existing().recipientUid &&
+        incoming().createdAt == existing().createdAt &&
+        existing().recipientUid == request.auth.uid &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+
+      allow delete: if isValidId(notificationId) && isActivePortalUser() && (
+        existing().recipientUid == request.auth.uid || isPrimaryAdmin()
+      );
+    }
+
+    match /activityLogs/{logId} {
+      allow get: if isValidId(logId) && isPrimaryAdmin();
+      allow list: if isPrimaryAdmin();
+
+      allow create: if isValidId(logId) &&
+        isActivePortalUser() &&
+        isValidActivityLog(incoming()) &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update, delete: if false;
+    }
+
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isActivePortalUser();
+      allow list: if false;
+      allow create, update: if isValidId(settingId) &&
+        isPrimaryAdmin() &&
+        isValidSettings(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+  }
+}

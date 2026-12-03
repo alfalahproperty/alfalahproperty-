@@ -1,0 +1,314 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated system user with role-based access control and account approval status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "role": { "type": "string", "enum": ["admin", "manager", "owner", "tenant"] },
+        "requestedRole": { "type": "string", "enum": ["owner", "tenant"] },
+        "status": { "type": "string", "enum": ["active", "pending", "inactive", "rejected"] },
+        "permissions": { "type": "object" },
+        "avatarUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "linkedRecordId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "invitationCode": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "approvedBy": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "rejectedBy": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "rejectedAt": { "type": "string", "format": "date-time" },
+        "rejectionReason": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "role", "status", "createdAt", "updatedAt"]
+    },
+    "PendingRegistration": {
+      "title": "PendingRegistration",
+      "description": "Two-stage owner or tenant registration tracking Firebase email verification and administrator approval.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "requestedRole": { "type": "string", "enum": ["owner", "tenant"] },
+        "invitationCode": { "type": "string", "minLength": 0, "maxLength": 64 },
+        "emailVerified": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["pending_admin", "approved", "rejected"] },
+        "accountStatus": { "type": "string", "enum": ["awaiting_email_verification", "pending_admin_approval", "active", "inactive", "rejected"] },
+        "approvedBy": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "approvedAt": { "type": "string", "format": "date-time" },
+        "rejectedBy": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "rejectedAt": { "type": "string", "format": "date-time" },
+        "rejectionReason": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "linkedRecordId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "phone", "requestedRole", "emailVerified", "approvalStatus", "accountStatus", "createdAt", "updatedAt"]
+    },
+    "Owner": {
+      "title": "Owner",
+      "description": "Property owner record linked optionally to a portal user account.",
+      "type": "object",
+      "properties": {
+        "ownerCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "userId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "cnic": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "address": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "profileImage": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerCode", "fullName", "email", "phone", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Tenant": {
+      "title": "Tenant",
+      "description": "Tenant record with contact details, assignment metadata, and portal user link.",
+      "type": "object",
+      "properties": {
+        "tenantCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "userId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 30 },
+        "cnic": { "type": "string", "minLength": 0, "maxLength": 30 },
+        "address": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "assignedPropertyId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "assignedPropertyTitle": { "type": "string", "minLength": 0, "maxLength": 160 },
+        "ownerUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "managerUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "rentalStartDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "rentalEndDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tenantCode", "fullName", "email", "phone", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Property": {
+      "title": "Property",
+      "description": "Managed real estate property linked to an owner and optional property manager and tenant.",
+      "type": "object",
+      "properties": {
+        "propertyCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "propertyType": { "type": "string", "enum": ["House", "Apartment", "Flat", "Commercial Property", "Shop", "Office", "Other"] },
+        "address": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "area": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "bedrooms": { "type": "number" },
+        "bathrooms": { "type": "number" },
+        "size": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 2000 },
+        "monthlyRent": { "type": "number" },
+        "securityDeposit": { "type": "number" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "managerId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "managerName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "currentTenantId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "currentTenantUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "currentTenantName": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Available", "Occupied", "Under Maintenance", "Inactive"] },
+        "images": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["propertyCode", "title", "propertyType", "address", "city", "area", "bedrooms", "bathrooms", "size", "monthlyRent", "securityDeposit", "ownerId", "ownerName", "status", "images", "createdBy", "createdAt", "updatedAt"]
+    },
+    "RentalAgreement": {
+      "title": "RentalAgreement",
+      "description": "Rental contract linking a property, owner, and tenant with rent terms and validity dates.",
+      "type": "object",
+      "properties": {
+        "agreementCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "propertyTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "ownerUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tenantName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tenantUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "managerId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "monthlyRent": { "type": "number" },
+        "securityDeposit": { "type": "number" },
+        "startDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "endDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "paymentDueDay": { "type": "number" },
+        "paymentTerms": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["Active", "Expired", "Terminated", "Renewed"] },
+        "documentUrl": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["agreementCode", "propertyId", "propertyTitle", "ownerId", "ownerName", "tenantId", "tenantName", "monthlyRent", "securityDeposit", "startDate", "endDate", "paymentDueDay", "status", "createdBy", "createdAt", "updatedAt"]
+    },
+    "RentPayment": {
+      "title": "RentPayment",
+      "description": "Monthly rent ledger entry supporting partial payments, balance calculation, and audit trail.",
+      "type": "object",
+      "properties": {
+        "paymentCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "agreementId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "propertyTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tenantName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tenantUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "managerId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "rentMonth": { "type": "string", "minLength": 7, "maxLength": 10, "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "dueDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "rentAmount": { "type": "number" },
+        "amountPaid": { "type": "number" },
+        "remainingBalance": { "type": "number" },
+        "paymentDate": { "type": "string", "minLength": 0, "maxLength": 20 },
+        "paymentMethod": { "type": "string", "enum": ["Cash", "Bank Transfer", "Online Payment", "Other"] },
+        "transactionRef": { "type": "string", "minLength": 0, "maxLength": 120 },
+        "status": { "type": "string", "enum": ["Paid", "Partially Paid", "Pending", "Overdue"] },
+        "notes": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "auditHistory": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["paymentCode", "agreementId", "propertyId", "propertyTitle", "ownerId", "tenantId", "tenantName", "rentMonth", "dueDate", "rentAmount", "amountPaid", "remainingBalance", "paymentMethod", "status", "auditHistory", "createdBy", "createdAt", "updatedAt"]
+    },
+    "MaintenanceRequest": {
+      "title": "MaintenanceRequest",
+      "description": "Maintenance or repair ticket submitted by a tenant or manager for a property.",
+      "type": "object",
+      "properties": {
+        "requestCode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "tenantId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "tenantName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tenantUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "propertyId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "propertyTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "managerId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["Plumbing", "Electrical", "Structural", "Cleaning", "General Repair", "Other"] },
+        "priority": { "type": "string", "enum": ["Low", "Medium", "High", "Urgent"] },
+        "requestDate": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "images": { "type": "array" },
+        "status": { "type": "string", "enum": ["Submitted", "Under Review", "In Progress", "Completed", "Rejected"] },
+        "resolutionNotes": { "type": "string", "minLength": 0, "maxLength": 1500 },
+        "history": { "type": "array" },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["requestCode", "tenantId", "tenantName", "propertyId", "propertyTitle", "ownerId", "title", "description", "category", "priority", "requestDate", "images", "status", "history", "createdBy", "createdAt", "updatedAt"]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification addressed to a specific user UID.",
+      "type": "object",
+      "properties": {
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "message": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "type": { "type": "string", "enum": ["maintenance", "payment", "agreement", "approval", "system"] },
+        "relatedPath": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "isRead": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["recipientUid", "title", "message", "type", "isRead", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable audit log entry for system actions.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["admin", "manager", "owner", "tenant"] },
+        "action": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "module": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "targetId": { "type": "string", "minLength": 0, "maxLength": 128 },
+        "details": { "type": "string", "minLength": 0, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "actorName", "actorRole", "action", "module", "createdAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Global Al Falah Property Management configuration managed by administrators.",
+      "type": "object",
+      "properties": {
+        "organizationName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "defaultDueDay": { "type": "number" },
+        "gracePeriodDays": { "type": "number" },
+        "allowPublicRegistration": { "type": "boolean" },
+        "updatedBy": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["organizationName", "defaultDueDay", "gracePeriodDays", "allowPublicRegistration", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profiles, roles, delegated permissions, and approval statuses"
+    },
+    "/pendingRegistrations/{registrationId}": {
+      "schema": { "$ref": "#/entities/PendingRegistration" },
+      "description": "Two-stage self-registration queue tracking email verification and admin approval"
+    },
+    "/owners/{ownerId}": {
+      "schema": { "$ref": "#/entities/Owner" },
+      "description": "Property owners directory"
+    },
+    "/tenants/{tenantId}": {
+      "schema": { "$ref": "#/entities/Tenant" },
+      "description": "Tenants directory"
+    },
+    "/properties/{propertyId}": {
+      "schema": { "$ref": "#/entities/Property" },
+      "description": "Managed properties catalog"
+    },
+    "/rentalAgreements/{agreementId}": {
+      "schema": { "$ref": "#/entities/RentalAgreement" },
+      "description": "Rental agreements linking properties, owners, and tenants"
+    },
+    "/rentPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/RentPayment" },
+      "description": "Rent payment records keyed by agreement and billing month"
+    },
+    "/maintenanceRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/MaintenanceRequest" },
+      "description": "Tenant maintenance and repair requests"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "User-scoped in-app notifications"
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "System audit activity logs"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "Application settings managed by admins"
+    }
+  }
+}
